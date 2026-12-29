@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>API Health Monitor — Live Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --up: #22c55e;
+      --up-bg: rgba(34, 197, 94, 0.14);
+      --down: #ef4444;
+      --down-bg: rgba(239, 68, 68, 0.14);
+      --warn: #f59e0b;
+      --accent: #38bdf8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 2rem 1rem;
+    }
+
+    .container { max-width: 980px; margin: 0 auto; }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+
+    h1 { font-size: 1.6rem; font-weight: 700; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 0.25rem; }
+
+    .live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.4rem 0.9rem;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--card);
+    }
+
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--warn); }
+    .live-badge.connected .dot { background: var(--up); box-shadow: 0 0 8px var(--up); }
+    .live-badge.disconnected .dot { background: var(--down); }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .stat-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1rem 1.2rem;
+    }
+
+    .stat-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    .stat-value { font-size: 1.8rem; font-weight: 700; margin-top: 0.35rem; }
+    .stat-value.up { color: var(--up); }
+    .stat-value.down { color: var(--down); }
+
+    .add-form { display: flex; gap: 0.75rem; margin-bottom: 0.6rem; flex-wrap: wrap; }
+
+    .add-form input {
+      flex: 1;
+      min-width: 240px;
+      padding: 0.7rem 1rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+
+    .add-form input:focus { outline: none; border-color: var(--accent); }
+
+    .add-form button {
+      padding: 0.7rem 1.3rem;
+      border-radius: 8px;
+      border: none;
+      background: var(--accent);
+      color: #0f172a;
+      font-weight: 700;
+      font-size: 0.95rem;
+      cursor: pointer;
+    }
+
+    .add-form button:hover { opacity: 0.9; }
+
+    .form-msg { min-height: 1.2rem; font-size: 0.85rem; margin-bottom: 1rem; color: var(--muted); }
+    .form-msg.error { color: var(--down); }
+    .form-msg.ok { color: var(--up); }
+
+    .table-wrap {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow-x: auto;
+    }
+
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 0.95rem 1rem; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    tr:last-child td { border-bottom: none; }
+
+    .badge { display: inline-block; padding: 0.22rem 0.65rem; border-radius: 999px; font-size: 0.78rem; font-weight: 700; }
+    .badge.UP { background: var(--up-bg); color: var(--up); }
+    .badge.DOWN { background: var(--down-bg); color: var(--down); }
+
+    .url-cell a { color: var(--text); text-decoration: none; font-weight: 500; }
+    .url-cell a:hover { color: var(--accent); text-decoration: underline; }
+    .error-text { color: var(--down); font-size: 0.78rem; margin-top: 0.25rem; }
+
+    .uptime-high { color: var(--up); font-weight: 600; }
+    .uptime-mid { color: var(--warn); font-weight: 600; }
+    .uptime-low { color: var(--down); font-weight: 600; }
+
+    .remove-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 6px;
+      padding: 0.3rem 0.65rem;
+      cursor: pointer;
+      font-size: 0.8rem;
+    }
+
+    .remove-btn:hover { border-color: var(--down); color: var(--down); }
+
+    .footer-links {
+      margin-top: 1rem;
+      display: flex;
+      gap: 1.25rem;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .footer-links a { color: var(--accent); text-decoration: none; }
+    .footer-links a:hover { text-decoration: underline; }
+
+    .empty { text-align: center; color: var(--muted); padding: 2rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>API Health Monitor</h1>
+        <p class="subtitle" id="last-updated">Connecting to live stream...</p>
+      </div>
+      <div class="live-badge" id="conn-badge">
+        <span class="dot"></span>
+        <span id="conn-text">CONNECTING</span>
+      </div>
+    </header>
+
+    <section class="stats">
+      <div class="stat-card">
+        <div class="stat-label">Total Services</div>
+        <div class="stat-value" id="stat-total">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Up</div>
+        <div class="stat-value up" id="stat-up">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Down</div>
+        <div class="stat-value down" id="stat-down">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Avg Latency</div>
+        <div class="stat-value" id="stat-latency">0 ms</div>
+      </div>
+    </section>
+
+    <form class="add-form" id="add-form">
+      <input type="url" id="url-input" placeholder="https://example.com" required />
+      <button type="submit">+ Add Service</button>
+    </form>
+    <div class="form-msg" id="form-msg"></div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Status</th>
+            <th>Service URL</th>
+            <th>Code</th>
+            <th>Latency</th>
+            <th>Uptime</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="services-body">
+          <tr><td colspan="6" class="empty">Waiting for first live check...</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="footer-links">
+      <span>Saved in SQLite (persists across restarts)</span>
+      <a href="/history" target="_blank">View History JSON</a>
+      <a href="/docs" target="_blank">API Docs (Swagger)</a>
+    </div>
+  </div>
+
+  <script>
+    const badge = document.getElementById("conn-badge");
+    const connText = document.getElementById("conn-text");
+    const lastUpdated = document.getElementById("last-updated");
+    const bodyEl = document.getElementById("services-body");
+    const addForm = document.getElementById("add-form");
+    const urlInput = document.getElementById("url-input");
+    const formMsg = document.getElementById("form-msg");
+
+    function setConnection(state) {
+      badge.className = "live-badge " + state;
+      connText.textContent = state === "connected" ? "LIVE" : state.toUpperCase();
+    }
+
+    function uptimeClass(pct) {
+      if (pct >= 90) return "uptime-high";
+      if (pct >= 50) return "uptime-mid";
+      return "uptime-low";
+    }
+
+    function renderSnapshot(data) {
+      document.getElementById("stat-total").textContent = data.total;
+      document.getElementById("stat-up").textContent = data.up;
+      document.getElementById("stat-down").textContent = data.down;
+      document.getElementById("stat-latency").textContent = data.avg_latency_ms + " ms";
+
+      const dt = new Date(data.checked_at);
+      lastUpdated.textContent = "Last updated: " + dt.toLocaleTimeString() + " (auto-refresh every 5s)";
+
+      bodyEl.innerHTML = "";
+
+      if (!data.results.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 6;
+        td.className = "empty";
+        td.textContent = "No services monitored yet. Add a URL above!";
+        tr.appendChild(td);
+        bodyEl.appendChild(tr);
+        return;
+      }
+
+      data.results.forEach((item) => {
+        const tr = document.createElement("tr");
+
+        const tdStatus = document.createElement("td");
+        const span = document.createElement("span");
+        span.className = "badge " + item.status;
+        span.textContent = item.status;
+        tdStatus.appendChild(span);
+
+        const tdUrl = document.createElement("td");
+        tdUrl.className = "url-cell";
+        const link = document.createElement("a");
+        link.href = item.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = item.url;
+        tdUrl.appendChild(link);
+        if (item.error) {
+          const errDiv = document.createElement("div");
+          errDiv.className = "error-text";
+          errDiv.textContent = item.error;
+          tdUrl.appendChild(errDiv);
+        }
+
+        const tdCode = document.createElement("td");
+        tdCode.textContent = item.status_code ?? "ERR";
+
+        const tdLatency = document.createElement("td");
+        tdLatency.textContent = item.latency_ms + " ms";
+
+        const tdUptime = document.createElement("td");
+        const pct = item.uptime_pct ?? 0;
+        tdUptime.className = uptimeClass(pct);
+        tdUptime.textContent = pct.toFixed(1) + "%";
+
+        const tdAction = document.createElement("td");
+        const btn = document.createElement("button");
+        btn.className = "remove-btn";
+        btn.textContent = "Remove";
+        btn.onclick = () => removeService(item.url);
+        tdAction.appendChild(btn);
+
+        tr.append(tdStatus, tdUrl, tdCode, tdLatency, tdUptime, tdAction);
+        bodyEl.appendChild(tr);
+      });
+    }
+
+    async function removeService(url) {
+      formMsg.className = "form-msg";
+      const res = await fetch("/services?url=" + encodeURIComponent(url), { method: "DELETE" });
+      if (!res.ok) {
+        const err = await res.json();
+        formMsg.className = "form-msg error";
+        formMsg.textContent = err.detail || "Failed to remove service.";
+      } else {
+        formMsg.className = "form-msg ok";
+        formMsg.textContent = "Removed " + url;
+      }
+    }
+
+    addForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const url = urlInput.value.trim();
+      if (!url) return;
+
+      formMsg.className = "form-msg";
+      formMsg.textContent = "Adding...";
+
+      const res = await fetch("/services", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+
+      if (res.ok) {
+        urlInput.value = "";
+        formMsg.className = "form-msg ok";
+        formMsg.textContent = "Service added! Saved to SQLite.";
+      } else {
+        const err = await res.json();
+        formMsg.className = "form-msg error";
+        formMsg.textContent = err.detail || "Invalid URL.";
+      }
+    });
+
+    function connectWebSocket() {
+      const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+      const ws = new WebSocket(`${protocol}//${location.host}/ws`);
+
+      ws.onopen = () => setConnection("connected");
+      ws.onmessage = (event) => renderSnapshot(JSON.parse(event.data));
+      ws.onclose = () => {
+        setConnection("disconnected");
+        setTimeout(connectWebSocket, 3000);
+      };
+      ws.onerror = () => ws.close();
+    }
+
+    connectWebSocket();
+  </script>
+</body>
+</html>
