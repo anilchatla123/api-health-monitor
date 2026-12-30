@@ -1,4 +1,5 @@
 import asyncio
+import os
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -10,10 +11,11 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, HttpUrl
 from sqlalchemy import case, desc, func
 
+from alerts import format_alert_message, is_telegram_configured, send_telegram_alert
 from database import CheckLog, Service, SessionLocal, init_db
 
 BASE_DIR = Path(__file__).parent
-CHECK_INTERVAL_SECONDS = 60
+CHECK_INTERVAL_SECONDS = int(os.getenv("CHECK_INTERVAL_SECONDS", "15"))
 
 # Connected WebSocket clients for live updates
 clients: set[WebSocket] = set()
@@ -25,7 +27,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="API Health Monitor", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="API Health Monitor", version="1.1.0", lifespan=lifespan)
 
 
 class ServiceCreate(BaseModel):
@@ -58,12 +60,12 @@ async def check_url_async(client: httpx.AsyncClient, service_id: int, url: str) 
             "status": "DOWN",
             "status_code": None,
             "latency_ms": latency_ms,
-            "error": str(exc),
+            "error": str(exc) or exc.__class__.__name__,
         }
 
 
 async def check_all_async() -> dict:
-    """Check all saved URLs concurrently, save logs to SQLite, and compute uptime."""
+    """Check all saved URLs concurrently, save logs to SQLite, and send transition alerts."""
     checked_at = datetime.now(timezone.utc)
 
     with SessionLocal() as db:
@@ -84,22 +86,54 @@ async def check_all_async() -> dict:
             *(check_url_async(client, sid, url) for sid, url in service_rows)
         )
 
-    # Save check results and calculate uptime % per service
     uptime_map: dict[int, float] = {}
+    pending_alerts: list[str] = []
+
     with SessionLocal() as db:
         existing_ids = {s.id for s in db.query(Service.id).all()}
+
+        # Fetch each service's previous latest status to detect UP <-> DOWN transitions
+        latest_subq = (
+            db.query(CheckLog.service_id, func.max(CheckLog.id).label("max_id"))
+            .group_by(CheckLog.service_id)
+            .subquery()
+        )
+        prev_rows = (
+            db.query(CheckLog.service_id, CheckLog.status)
+            .join(latest_subq, CheckLog.id == latest_subq.c.max_id)
+            .all()
+        )
+        prev_status_map = {sid: status for sid, status in prev_rows}
+
         for item in raw_results:
-            if item["service_id"] in existing_ids:
-                db.add(
-                    CheckLog(
-                        service_id=item["service_id"],
-                        status=item["status"],
+            sid = item["service_id"]
+            if sid not in existing_ids:
+                continue
+
+            prev_status = prev_status_map.get(sid)
+            if prev_status is not None and prev_status != item["status"]:
+                pending_alerts.append(
+                    format_alert_message(
+                        url=item["url"],
+                        prev_status=prev_status,
+                        curr_status=item["status"],
                         status_code=item["status_code"],
                         latency_ms=item["latency_ms"],
                         error=item["error"],
                         checked_at=checked_at,
                     )
                 )
+
+            db.add(
+                CheckLog(
+                    service_id=sid,
+                    status=item["status"],
+                    status_code=item["status_code"],
+                    latency_ms=item["latency_ms"],
+                    error=item["error"],
+                    checked_at=checked_at,
+                )
+            )
         db.commit()
 
         stats = (
@@ -113,6 +147,10 @@ async def check_all_async() -> dict:
         )
         for sid, total_checks, up_checks in stats:
             uptime_map[sid] = round((up_checks / total_checks) * 100, 1) if total_checks else 0.0
+
+    # Send Telegram alerts after closing DB session so HTTP calls never block SQLite
+    if pending_alerts:
+        await asyncio.gather(*(send_telegram_alert(msg) for msg in pending_alerts))
 
     results = [
         {
@@ -164,7 +202,28 @@ def dashboard() -> FileResponse:
 def health() -> dict:
     with SessionLocal() as db:
         count = db.query(Service).count()
-    return {"message": "API Health Monitor is running", "total_services": count}
+    return {
+        "message": "API Health Monitor is running",
+        "total_services": count,
+        "alerts_enabled": is_telegram_configured(),
+        "check_interval_seconds": CHECK_INTERVAL_SECONDS,
+    }
+
+
+@app.post("/alerts/test")
+async def test_telegram_alert() -> dict:
+    """Send a test message to verify Telegram bot configuration."""
+    if not is_telegram_configured():
+        raise HTTPException(
+            status_code=400,
+            detail="Telegram alerts are not configured. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env.",
+        )
+
+    sent = await send_telegram_alert("✅ API Health Monitor test alert: Telegram integration is working!")
+    if not sent:
+        raise HTTPException(status_code=502, detail="Failed to deliver Telegram alert. Check your token and chat ID.")
+
+    return {"message": "Test alert sent to Telegram"}
 
 
 @app.get("/services")

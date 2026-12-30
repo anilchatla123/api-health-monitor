@@ -3,4 +3,5 @@ uvicorn
 httpx
 websockets
 sqlalchemy
+python-dotenv
 pytest
